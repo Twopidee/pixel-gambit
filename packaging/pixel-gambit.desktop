@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Pixel Gambit
+Comment=Voxel pixel-art chess with explosive captures
+Exec=pixel-gambit
+Icon=pixel-gambit
+Categories=Game;BoardGame;
+Terminal=false
