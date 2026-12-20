@@ -62,3 +62,7 @@ Tests: `build/selftest` checks the chess rules and the computer player, `build/p
 - Remorse Chess was popularised by Bardelo Bardalini; edge-case rules follow
   [nabous.dev](https://nabous.dev/lab/remorse-chess/)
 - Written with [Claude Code](https://claude.com/claude-code)
+
+## Licence
+
+[MIT](LICENSE). raylib, which is linked into the AppImage, is under the zlib licence.
