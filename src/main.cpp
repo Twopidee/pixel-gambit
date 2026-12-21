@@ -12,6 +12,7 @@
 #include "lessons.hpp"
 #include "settings.hpp"
 #include "worker.hpp"
+#include <cstdarg>
 #include <functional>
 #include <memory>
 #include <sstream>
@@ -831,6 +832,18 @@ static void setFullscreen(bool on) {
     optFull = glfwGetWindowMonitor(win) != nullptr;
 }
 
+// raylib 5.5 carries on without a window when it can't open one, and crashes. Its log is the only place to notice in time.
+static bool quietErrors = false;
+static void onLog(int level, const char* fmt, va_list args) {
+    fprintf(stderr, "%s: ", level >= LOG_ERROR ? "ERROR" : "WARNING"); vfprintf(stderr, fmt, args); fputc('\n', stderr);
+    std::string s = fmt; if (level < LOG_FATAL && s.rfind("GLFW: Failed to initialize", 0) != 0 && s.rfind("GLFW: Failed to determine", 0) != 0) return;
+    fprintf(stderr, "Could not open an OpenGL 3.3 window.\n");
+#ifdef _WIN32
+    if (!quietErrors) MessageBoxA(nullptr, "Pixel Gambit needs OpenGL 3.3. Updating your graphics driver may help.", "Pixel Gambit", 0x10);
+#endif
+    fflush(nullptr); std::_Exit(1);
+}
+
 int main(int argc, char** argv) {
     std::string test = argc > 1 ? argv[1] : "";
     if (test == "--music" && argc > 2) { music::exportWav(argv[2]); return 0; }
@@ -842,13 +855,7 @@ int main(int argc, char** argv) {
         optLevel = 0; optRemorse = !optRemorse; gMute = !gMute; optW = 640; settings.load(); bool ok = settings.text() == want; printf("round trip %s\n", ok ? "ok" : "FAIL"); return !ok;
     }
     const bool game = !head && test != "--icon"; if (game) settings.load();
-    InitWindow(optW, optH, "Pixel Gambit"); if (!IsWindowReady()) { 
-        fprintf(stderr, "Could not open an OpenGL 3.3 window.\n");
-#ifdef _WIN32
-        if (game) MessageBoxA(nullptr, "Pixel Gambit needs OpenGL 3.3. Updating your graphics driver may help.", "Pixel Gambit", 0x10);
-#endif
-        return 1;
-    }
+    quietErrors = !game; SetTraceLogCallback(onLog); InitWindow(optW, optH, "Pixel Gambit");
     SetWindowMinSize(640, 360); SetExitKey(KEY_NULL); srand((unsigned)time(nullptr)); SetRandomSeed((unsigned)time(nullptr));
     Image ic = GenImageColor(64, 64, BLANK); { static const unsigned char K[8] = {16,56,124,236,28,60,60,126}; for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) ImageDrawRectangle(&ic, c * 8, r * 8, 8, 8, K[r] >> (7 - c) & 1 ? Color{255, 202, 92, 255} : Color{46, 32, 78, 255}); SetWindowIcon(ic); }
     if (test == "--icon" && argc > 2) { ImageResizeNN(&ic, 256, 256); ExportImage(ic, argv[2]); CloseWindow(); return 0; }
