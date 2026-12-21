@@ -1,5 +1,6 @@
 #pragma once
-// Small key=value file in $XDG_CONFIG_HOME/pixel-gambit (normally ~/.config). Unknown or broken lines are ignored.
+// Small key=value file in the usual per-user settings folder: ~/.config/pixel-gambit on Linux, %APPDATA%\pixel-gambit on
+// Windows, ~/Library/Application Support/pixel-gambit on macOS. Unknown or broken lines are ignored.
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -10,8 +11,18 @@ struct Setting { const char* key; int* i; bool* b; int lo, hi; };
 struct Settings {
     std::vector<Setting> items; std::string last;
     static std::filesystem::path path() {
+#ifdef _WIN32
+        const wchar_t* a = _wgetenv(L"APPDATA");  // wide, so any user name works
+        std::filesystem::path base = a && *a ? a : L".";
+#else
         const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
-        std::filesystem::path base = x && *x ? std::filesystem::path(x) : std::filesystem::path(h ? h : ".") / ".config";
+#ifdef __APPLE__
+        const char* dir = "Library/Application Support";
+#else
+        const char* dir = ".config";
+#endif
+        std::filesystem::path base = x && *x ? std::filesystem::path(x) : std::filesystem::path(h ? h : ".") / dir;
+#endif
         return base / "pixel-gambit" / "settings.ini";
     }
     std::string text() const { std::string s; for (auto& e : items) s += std::string(e.key) + "=" + std::to_string(e.i ? *e.i : (int)*e.b) + "\n"; return s; }

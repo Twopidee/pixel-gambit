@@ -1,7 +1,10 @@
 #include "chess.hpp"
+#include "worker.hpp"
 #include <cstdio>
 using namespace chess;
+static int deep(int n) { volatile char pad[6000]; pad[0] = (char)n; return n ? deep(n - 1) + pad[0] - (char)n : 0; }
 int main() {
+    { Worker w; w.start([] { deep(1000); }); w.join(); printf("worker stack: 6 MB ok\n"); }  // crashes if the thread's stack is too small
     struct { const char* fen; int d; uint64_t n; } t[] = {
         {"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 5, 4865609},
         {"r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 4, 4085603},

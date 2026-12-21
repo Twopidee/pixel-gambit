@@ -1,0 +1,75 @@
+# Builds and tests the Windows and macOS versions. The files to release are attached to each run.
+name: build
+on:
+  push:
+    branches: [main, "ci/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults: {run: {shell: "msys2 {0}"}}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
+      - run: |
+          strip build/pixel-gambit.exe && cp build/pixel-gambit.exe PixelGambit-windows-x86_64.exe
+          objdump -p build/pixel-gambit.exe | grep 'DLL Name' | sort -f
+          ! objdump -p build/pixel-gambit.exe | grep -iE 'DLL Name: (lib|glfw|raylib)'
+      - uses: actions/upload-artifact@v7
+        with: {name: windows, path: PixelGambit-windows-x86_64.exe, if-no-files-found: error}
+      - uses: actions/upload-artifact@v7
+        with: {name: windows-selftest, path: build/selftest.exe, if-no-files-found: error}
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./build-macos.sh
+      - run: lipo -archs "build/Pixel Gambit.app/Contents/MacOS/Pixel Gambit" && otool -L "build/Pixel Gambit.app/Contents/MacOS/Pixel Gambit" && plutil -lint "build/Pixel Gambit.app/Contents/Info.plist"
+      - uses: actions/upload-artifact@v7
+        with: {name: macos, path: PixelGambit-macos-universal.zip, if-no-files-found: error}
+      - run: tar cf selftest.tar -C build selftest
+      - uses: actions/upload-artifact@v7
+        with: {name: macos-selftest, path: selftest.tar, if-no-files-found: error}
+
+  # The tests run the released files themselves, on machines without the compiler.
+  test-windows:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy: {fail-fast: false, matrix: {part: [0, 1, 2, 3]}}
+    defaults: {run: {shell: "msys2 {0}"}}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with: {msystem: UCRT64, install: mingw-w64-ucrt-x86_64-mesa}
+      - uses: actions/download-artifact@v8
+        with: {pattern: "windows*", merge-multiple: true}
+      - run: cp /ucrt64/bin/opengl32.dll .  # these machines have no GPU, so draw in software
+      - run: GAME=./PixelGambit-windows-x86_64.exe SELFTEST=./selftest.exe ./run-tests.sh ${{ matrix.part }}/4
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: "shots-windows-${{ matrix.part }}", path: test-out}
+
+  test-macos:
+    needs: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy: {fail-fast: false, matrix: {os: [macos-15, macos-15-intel], part: [0, 1, 2, 3]}}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: {pattern: "macos*", merge-multiple: true}
+      - run: ditto -x -k PixelGambit-macos-universal.zip . && tar xf selftest.tar
+      - run: GAME="./Pixel Gambit.app/Contents/MacOS/Pixel Gambit" SELFTEST=./selftest ./run-tests.sh ${{ matrix.part }}/4
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: "shots-${{ matrix.os }}-${{ matrix.part }}", path: test-out}

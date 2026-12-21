@@ -11,10 +11,14 @@
 #include "music.hpp"
 #include "lessons.hpp"
 #include "settings.hpp"
+#include "worker.hpp"
 #include <functional>
 #include <memory>
 #include <sstream>
 #include <thread>
+#ifdef _WIN32
+extern "C" __declspec(dllimport) int __stdcall MessageBoxA(void*, const char*, const char*, unsigned);  // windows.h clashes with raylib
+#endif
 using namespace chess;
 
 // ------------------------------------------------------------------ helpers
@@ -270,8 +274,8 @@ static void onBurst() {  // second beat of the capture
 
 static std::vector<uint64_t> pastKeys() { std::vector<uint64_t> k; for (auto& h : G.hist) k.push_back(h.key); k.push_back(G.b.key); return k; }
 struct Brain {
-    Search s; std::thread th; std::atomic<bool> done{false}; bool busy = false; Move result;
-    void start() { cancel(); s.stop = false; done = false; busy = true; th = std::thread([this, b = G.b, k = pastKeys(), l = G.level] { result = s.think(b, k, l); done = true; }); }
+    Search s; Worker th; std::atomic<bool> done{false}; bool busy = false; Move result;
+    void start() { cancel(); s.stop = false; done = false; busy = true; th.start([this, b = G.b, k = pastKeys(), l = G.level] { result = s.think(b, k, l); done = true; }); }
     void cancel() { if (th.joinable()) { s.stop = true; th.join(); } busy = false; done = false; }
     ~Brain() { cancel(); }
 };
@@ -733,15 +737,17 @@ static const char* CAPTURE_FEN[7] = {"", "r1bqkbnr/ppp2ppp/2n5/3pp3/4P3/5N2/PPPP
     "3q2k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "r2qk2r/ppp2ppp/2n5/8/3Q4/8/PPP2PPP/R3K2R b KQkq - 0 1", "4k3/8/8/8/8/5n2/4K3/8 w - - 0 1"};
 static const char* CAPTURE_SAN[7] = {"", "exd5", "Nxe5", "Bxc6", "Rxd8#", "Qxd4", "Kxf3"};
 
-static int headless(const std::string& what, const std::string& dir) {  // deterministic rendering for automated checks
+// Deterministic rendering for automated checks. Parts k = 0..n-1 of a run are independent, so they can go side by side.
+static int headless(const std::string& what, const std::string& dir, int k, int n) {
     SetMasterVolume(0); const float dt = 1 / 60.0f; gMute = true;
     if (what == "play") {
         optMode = M_WATCH; optLevel = 0; int games = 0, plies = 0; size_t peak = 0;
-        for (; games < 4; games++) { gMenu = false; optRemorse = games >= 2; newGame(); for (int f = 0; f < 60 * 900 && !(G.over && !A.on && G.overT > 3); f++) { step(dt); peak = std::max(peak, parts.size()); while (brain->busy && !brain->done) std::this_thread::yield(); } plies += G.moves.size(); printf("game %d%s: %s after %zu plies\n", games, G.b.remorse ? " (remorse)" : "", G.result.c_str(), G.moves.size()); if (!G.over) return 1; }
+        for (; games < 4; games++) { if (games % n != k) continue; gMenu = false; optRemorse = games >= 2; newGame(); for (int f = 0; f < 60 * 900 && !(G.over && !A.on && G.overT > 3); f++) { step(dt); peak = std::max(peak, parts.size()); while (brain->busy && !brain->done) std::this_thread::yield(); } plies += G.moves.size(); printf("game %d%s: %s after %zu plies\n", games, G.b.remorse ? " (remorse)" : "", G.result.c_str(), G.moves.size()); if (!G.over) return 1; }
         printf("ok, %d plies, peak particles %zu\n", plies, peak); return 0;
     }
     for (int i = 0; i < 40; i++) step(dt);
     saveShot(dir + "/menu.png");
+    if (k == 0) {
     // Options: fits at every pixel size, sliders follow a drag and stop at release
     gOptions = true;
     for (int pm = 2; pm >= 0; pm--) { gPixelMode = pm; resizeRT(1280, 720); step(dt); saveShot(dir + TextFormat("/options%d.png", pm)); if (optionsBottom > ih) { printf("options too tall\n"); return 1; } }
@@ -757,7 +763,9 @@ static int headless(const std::string& what, const std::string& dir) {  // deter
     for (int v = 0; v < 2; v++) { yawGoal = camYaw = v ? PI : 0; step(dt); for (int q = 0; q < 64; q++) { int p = G.b.sq[q]; Vector3 w = sqPos(q); if (p) w.y = gPiece[0][abs(p)].h * 0.6f; uiMouse = GetWorldToScreenEx(w, cam, iw, ih); if (pick() != q) { miss++; printf("pick miss: view %d square %d got %d\n", v, q, pick()); } } }
     uiMouse = {-9, -9}; printf("picking: %d misses of 128\n", miss); if (miss) return 1;
     yawGoal = camYaw = PI; G.sel = -1; step(dt); saveShot(dir + "/board_black.png"); yawGoal = camYaw = 0;
-    for (int st = 1; st < ST_COUNT; st++) for (int t = 1; t <= 6; t++) {  // every style with every piece: smooth path, lands cleanly, victim gone
+    }
+    gMenu = false; optMode = M_TWO; uiMouse = {-9, -9};
+    for (int st = 1; st < ST_COUNT; st++) if (st % n == k) for (int t = 1; t <= 6; t++) {  // every style with every piece: smooth path, lands cleanly, victim gone
         forceStyle = st; newGame(Board::fromFen(CAPTURE_FEN[t])); for (auto& m : std::vector<Move>(G.legal)) if (san(G.b, m) == CAPTURE_SAN[t]) { doMove(m); break; }
         Vector3 prev = A.A; float jump = 0, low = 0; Pose o; bool shots = t == 5; int f = 0;
         while (A.on) {
@@ -770,8 +778,9 @@ static int headless(const std::string& what, const std::string& dir) {  // deter
         if (jump > 0.75f || low < -0.1f) { printf("%s (piece %d) jumps %.2f low %.2f\n", STYLES[st].name, t, jump, low); return 1; }
     }
     { forceStyle = 0; int seen[ST_COUNT]{}; for (int i = 0; i < 75; i++) seen[nextStyle()]++; for (int i = 1; i < ST_COUNT; i++) if (seen[i] != 3) { printf("deck is uneven\n"); return 1; } }
-    printf("25 capture styles ok\n");
+    printf("capture styles ok\n");
     for (int t = 1; t <= 6; t++) {
+        if (t % n != k) continue;
         forceStyle = t; newGame(Board::fromFen(CAPTURE_FEN[t])); cineK = 0; for (int i = 0; i < 20; i++) step(dt);
         for (auto& m : std::vector<Move>(G.legal)) if (san(G.b, m) == CAPTURE_SAN[t]) { doMove(m); break; }
         if (!A.on) { printf("no capture for %d\n", t); return 1; }
@@ -782,6 +791,7 @@ static int headless(const std::string& what, const std::string& dir) {  // deter
     // Tutorial: solve every lesson, check the panel fits, and that the interrupted game comes back.
     newGame(); doMove(G.legal[0]); while (A.on) step(dt); uint64_t key = G.b.key;
     for (int small = 0; small < 3; small++) {
+        if (small % n != k) continue;
         gPixelMode = 2 - small; resizeRT(1280, 720);
         for (int i = 0; i < NLESSONS; i++) {
             loadLesson(i); camYaw = 0; for (int f = 0; f < 5; f++) step(dt);
@@ -799,7 +809,7 @@ static int headless(const std::string& what, const std::string& dir) {  // deter
     gPixelMode = 2; resizeRT(1280, 720); loadLesson(8); doMove(G.legal[0]); while (A.on) step(dt); step(dt); bool wrong = T.state == 2; for (int f = 0; f < 120; f++) step(dt);
     if (!wrong || T.state || !G.moves.empty()) { printf("wrong move did not reset\n"); return 1; }
     leaveLessons(); step(dt); saveShot(dir + "/menu_resume.png"); if (G.b.key != key || G.mode != M_TWO || G.moves.size() != 1) { printf("game not restored\n"); return 1; }
-    printf("tutorial ok\n"); gMenu = false;
+    printf("tutorial ok\n"); gMenu = false; if (k) return 0;
     optRemorse = true; optMode = M_TWO; newGame();
     for (const char* mv : {"e4", "d5", "exd5", "Qxd5", "Nc3", "Nf6", "Nxd5", "Nxd5"}) { for (auto& m : std::vector<Move>(G.legal)) if (san(G.b, m) == mv) { doMove(m); break; } while (A.on) step(dt); for (int f = 0; f < 40; f++) step(dt); }
     for (int f = 0; f < 60; f++) step(dt);
@@ -824,6 +834,7 @@ static void setFullscreen(bool on) {
 int main(int argc, char** argv) {
     std::string test = argc > 1 ? argv[1] : "";
     if (test == "--music" && argc > 2) { music::exportWav(argv[2]); return 0; }
+    int part = 0, nParts = 1; if (argc > 3 && (sscanf(argv[3], "%d/%d", &part, &nParts) != 2 || nParts < 1 || part < 0 || part >= nParts)) { fprintf(stderr, "The part must look like 0/4.\n"); return 2; }
     bool head = test == "--shots" || test == "--soak";
     SetTraceLogLevel(LOG_WARNING); SetConfigFlags(head ? FLAG_WINDOW_HIDDEN : FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
     if (test == "--settings-test") {  // load, report, change everything, save, reload
@@ -831,14 +842,20 @@ int main(int argc, char** argv) {
         optLevel = 0; optRemorse = !optRemorse; gMute = !gMute; optW = 640; settings.load(); bool ok = settings.text() == want; printf("round trip %s\n", ok ? "ok" : "FAIL"); return !ok;
     }
     const bool game = !head && test != "--icon"; if (game) settings.load();
-    InitWindow(optW, optH, "Pixel Gambit"); if (!IsWindowReady()) { fprintf(stderr, "Could not open an OpenGL 3.3 window.\n"); return 1; }
+    InitWindow(optW, optH, "Pixel Gambit"); if (!IsWindowReady()) { 
+        fprintf(stderr, "Could not open an OpenGL 3.3 window.\n");
+#ifdef _WIN32
+        if (game) MessageBoxA(nullptr, "Pixel Gambit needs OpenGL 3.3. Updating your graphics driver may help.", "Pixel Gambit", 0x10);
+#endif
+        return 1;
+    }
     SetWindowMinSize(640, 360); SetExitKey(KEY_NULL); srand((unsigned)time(nullptr)); SetRandomSeed((unsigned)time(nullptr));
     Image ic = GenImageColor(64, 64, BLANK); { static const unsigned char K[8] = {16,56,124,236,28,60,60,126}; for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) ImageDrawRectangle(&ic, c * 8, r * 8, 8, 8, K[r] >> (7 - c) & 1 ? Color{255, 202, 92, 255} : Color{46, 32, 78, 255}); SetWindowIcon(ic); }
     if (test == "--icon" && argc > 2) { ImageResizeNN(&ic, 256, 256); ExportImage(ic, argv[2]); CloseWindow(); return 0; }
     UnloadImage(ic); if (!head) { InitAudioDevice(); if (IsAudioDeviceReady()) { initSounds(); music::start(); } }
     loadAll(); brain = std::make_unique<Brain>(); refresh(); resizeRT(1280, 720); updateCamera(0);
     int rc = 0; gFullReq = game && optFull; optFull = optFull && !gFullReq;
-    if (head) rc = headless(test == "--soak" ? "play" : "shots", argc > 2 ? argv[2] : ".");
+    if (head) rc = headless(test == "--soak" ? "play" : "shots", argc > 2 ? argv[2] : ".", part, nParts);
     int settle = 0;
     if (!head) while (!WindowShouldClose() && !gQuit) {
         float dt = fminf(GetFrameTime(), 0.1f); resizeRT(GetScreenWidth(), GetScreenHeight());
