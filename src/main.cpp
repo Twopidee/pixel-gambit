@@ -743,7 +743,7 @@ static const char* CAPTURE_SAN[7] = {"", "exd5", "Nxe5", "Bxc6", "Rxd8#", "Qxd4"
 
 // Deterministic rendering for automated checks. Parts k = 0..n-1 of a run are independent, so they can go side by side.
 static int headless(const std::string& what, const std::string& dir, int k, int n) {
-    SetMasterVolume(0); const float dt = 1 / 60.0f; gMute = true; gSkim = getenv("SKIM") != nullptr; setvbuf(stdout, nullptr, _IONBF, 0);
+    SetMasterVolume(0); const float dt = 1 / 60.0f; gMute = true; setvbuf(stdout, nullptr, _IONBF, 0);
     if (what == "play") {
         optMode = M_WATCH; optLevel = 0; int games = 0, plies = 0; size_t peak = 0;
         for (; games < 4; games++) { if (games % n != k) continue; gMenu = false; optRemorse = games >= 2; newGame(); for (int f = 0; f < 60 * 900 && !(G.over && !A.on && G.overT > 3); f++) { step(dt); peak = std::max(peak, parts.size()); while (brain->busy && !brain->done) std::this_thread::yield(); } plies += G.moves.size(); printf("game %d%s: %s after %zu plies\n", games, G.b.remorse ? " (remorse)" : "", G.result.c_str(), G.moves.size()); if (!G.over) return 1; }
@@ -859,6 +859,7 @@ int main(int argc, char** argv) {
         settings.load(); printf("%s", settings.text().c_str()); optLevel = 2; optRemorse = !optRemorse; gMute = !gMute; optW = 1111; std::string want = settings.text(); settings.saveIfChanged();
         optLevel = 0; optRemorse = !optRemorse; gMute = !gMute; optW = 640; settings.load(); bool ok = settings.text() == want; printf("round trip %s\n", ok ? "ok" : "FAIL"); return !ok;
     }
+    gSkim = (head || test == "--display-test") && getenv("SKIM");
     const bool game = !head && test != "--icon"; if (game) settings.load();
     quietErrors = !game; SetTraceLogCallback(onLog); opening = true; InitWindow(optW, optH, "Pixel Gambit"); opening = false;
     SetWindowMinSize(640, 360); SetExitKey(KEY_NULL); srand((unsigned)time(nullptr)); SetRandomSeed((unsigned)time(nullptr));

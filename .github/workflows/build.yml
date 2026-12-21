@@ -45,7 +45,7 @@ jobs:
     needs: windows
     runs-on: windows-latest
     timeout-minutes: 15
-    env: {SKIM: 1}
+    env: {SKIM: 1, GALLIUM_DRIVER: softpipe}  # Mesa's faster llvmpipe quits by itself on these machines
     strategy: {fail-fast: false, matrix: {part: [0, 1, 2, 3, 4, 5, 6, 7]}}
     defaults: {run: {shell: "msys2 {0}"}}
     steps:
