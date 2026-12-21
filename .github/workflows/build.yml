@@ -44,7 +44,8 @@ jobs:
   test-windows:
     needs: windows
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+    env: {SKIM: 1}
     strategy: {fail-fast: false, matrix: {part: [0, 1, 2, 3, 4, 5, 6, 7]}}
     defaults: {run: {shell: "msys2 {0}"}}
     steps:
@@ -62,7 +63,8 @@ jobs:
   test-macos:
     needs: macos
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 15
+    env: {SKIM: 1}
     strategy: {fail-fast: false, matrix: {os: [macos-15, macos-15-intel], part: [0, 1, 2, 3]}}
     steps:
       - uses: actions/checkout@v7

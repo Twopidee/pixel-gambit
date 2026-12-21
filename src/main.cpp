@@ -688,12 +688,13 @@ static void input(float dt) {
     if (uiClick && !uiHot && !G.promoting && !A.on) clickSquare(G.hover);
 }
 
+static bool gSkim = false;  // tests on machines without a GPU: draw the 3D scene only for frames that get saved
 static void compose(float) {  // scene -> post -> UI, all at low resolution
     BeginTextureMode(gUI); ClearBackground(BLACK);
     Vector2 res{(float)iw, (float)ih}, sc = GetWorldToScreenEx(shockP, cam, iw, ih); sc = {sc.x / iw, 1 - sc.y / ih}; float sr = shockT * 1.5f, sa = shockAmp * fmaxf(0, 1 - shockT / 0.55f), fl = fminf(gFlash, 0.6f), vg = 0.45f;
-    BeginShaderMode(gPost); SetShaderValue(gPost, pRes, &res, SHADER_UNIFORM_VEC2); SetShaderValue(gPost, pTime, &gTime, SHADER_UNIFORM_FLOAT); SetShaderValue(gPost, pShockC, &sc, SHADER_UNIFORM_VEC2); SetShaderValue(gPost, pShockR, &sr, SHADER_UNIFORM_FLOAT); SetShaderValue(gPost, pShockA, &sa, SHADER_UNIFORM_FLOAT); SetShaderValue(gPost, pFlash, &fl, SHADER_UNIFORM_FLOAT); SetShaderValue(gPost, pFlashCol, &gFlashCol, SHADER_UNIFORM_VEC3); SetShaderValue(gPost, pVig, &vg, SHADER_UNIFORM_FLOAT);
+    if (!gSkim) { BeginShaderMode(gPost); SetShaderValue(gPost, pRes, &res, SHADER_UNIFORM_VEC2); SetShaderValue(gPost, pTime, &gTime, SHADER_UNIFORM_FLOAT); SetShaderValue(gPost, pShockC, &sc, SHADER_UNIFORM_VEC2); SetShaderValue(gPost, pShockR, &sr, SHADER_UNIFORM_FLOAT); SetShaderValue(gPost, pShockA, &sa, SHADER_UNIFORM_FLOAT); SetShaderValue(gPost, pFlash, &fl, SHADER_UNIFORM_FLOAT); SetShaderValue(gPost, pFlashCol, &gFlashCol, SHADER_UNIFORM_VEC3); SetShaderValue(gPost, pVig, &vg, SHADER_UNIFORM_FLOAT);
     SetShaderValueTexture(gPost, pDepth, gRT.depth);
-    DrawTextureRec(gRT.texture, {0, 0, (float)iw, -(float)ih}, {0, 0}, WHITE); EndShaderMode();
+    DrawTextureRec(gRT.texture, {0, 0, (float)iw, -(float)ih}, {0, 0}, WHITE); EndShaderMode(); }
     float bar = cineK * 12; if (!gMenu && bar > 0.5f) { DrawRectangle(0, 0, iw, (int)bar, BLACK); DrawRectangle(0, ih - (int)bar, iw, (int)bar + 1, BLACK); }
     if (A.on && A.cap && cineK > 0.6f && A.t > 0.25f && !gMenu) { const char* n = STYLES[A.style].name; int c = std::min((int)strlen(n), (int)((A.t - 0.25f) * 40)); text(TextSubtext(n, 0, c), (iw - MeasureText(n, 20)) / 2, ih - 38, C_GOLD, 20); }
     uiHot = false; if (!gOptions || !gMenu) activeSlider = nullptr;
@@ -702,7 +703,7 @@ static void compose(float) {  // scene -> post -> UI, all at low resolution
 }
 static void step(float real) {
     gTime += real; if (!A.on) toastT += real; float sp = gSlow > 0 ? 0.22f : 1;
-    updateGame(fminf(real, 0.05f) * sp, real); updateCamera(real); render3D(); compose(real);
+    updateGame(fminf(real, 0.05f) * sp, real); updateCamera(real); if (!gSkim) render3D(); compose(real);
 }
 
 static void updateMusic(float dt) {  // action layer follows captures, checks and how far the game has thinned out
@@ -732,7 +733,9 @@ static void loadAll() {
 static Settings settings{{{"mode", &optMode, nullptr, 0, 2}, {"side", &optSide, nullptr, 0, 2}, {"skill", &optLevel, nullptr, 0, 3}, {"remorse", nullptr, &optRemorse, 0, 1},
     {"pixel_size", &gPixelMode, nullptr, 0, 2}, {"cinema", nullptr, &gCine, 0, 1}, {"mute", nullptr, &gMute, 0, 1}, {"music", nullptr, &music::on, 0, 1}, {"fullscreen", nullptr, &optFull, 0, 1},
     {"width", &optW, nullptr, 640, 7680}, {"height", &optH, nullptr, 360, 4320}, {"master_volume", &volMaster, nullptr, 0, 100}, {"music_volume", &volMusic, nullptr, 0, 100}, {"fx_volume", &volFx, nullptr, 0, 100}, {"lesson", &T.i, nullptr, 0, NLESSONS - 1}}, ""};
-static void saveShot(const std::string& f) { Image i = LoadImageFromTexture(gUI.texture); ImageFlipVertical(&i); ImageResizeNN(&i, iw * 2, ih * 2); ExportImage(i, f.c_str()); UnloadImage(i); }
+static void saveShot(const std::string& f) {
+    if (gSkim) { bool c = uiClick; uiClick = gSkim = false; render3D(); compose(0); uiClick = c; gSkim = true; }
+    Image i = LoadImageFromTexture(gUI.texture); ImageFlipVertical(&i); ImageResizeNN(&i, iw * 2, ih * 2); ExportImage(i, f.c_str()); UnloadImage(i); }
 
 static const char* CAPTURE_FEN[7] = {"", "r1bqkbnr/ppp2ppp/2n5/3pp3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 1", "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 1", "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 1",
     "3q2k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "r2qk2r/ppp2ppp/2n5/8/3Q4/8/PPP2PPP/R3K2R b KQkq - 0 1", "4k3/8/8/8/8/5n2/4K3/8 w - - 0 1"};
@@ -740,7 +743,7 @@ static const char* CAPTURE_SAN[7] = {"", "exd5", "Nxe5", "Bxc6", "Rxd8#", "Qxd4"
 
 // Deterministic rendering for automated checks. Parts k = 0..n-1 of a run are independent, so they can go side by side.
 static int headless(const std::string& what, const std::string& dir, int k, int n) {
-    SetMasterVolume(0); const float dt = 1 / 60.0f; gMute = true;
+    SetMasterVolume(0); const float dt = 1 / 60.0f; gMute = true; gSkim = getenv("SKIM") != nullptr; setvbuf(stdout, nullptr, _IONBF, 0);
     if (what == "play") {
         optMode = M_WATCH; optLevel = 0; int games = 0, plies = 0; size_t peak = 0;
         for (; games < 4; games++) { if (games % n != k) continue; gMenu = false; optRemorse = games >= 2; newGame(); for (int f = 0; f < 60 * 900 && !(G.over && !A.on && G.overT > 3); f++) { step(dt); peak = std::max(peak, parts.size()); while (brain->busy && !brain->done) std::this_thread::yield(); } plies += G.moves.size(); printf("game %d%s: %s after %zu plies\n", games, G.b.remorse ? " (remorse)" : "", G.result.c_str(), G.moves.size()); if (!G.over) return 1; }
@@ -767,7 +770,7 @@ static int headless(const std::string& what, const std::string& dir, int k, int 
     }
     gMenu = false; optMode = M_TWO; uiMouse = {-9, -9};
     for (int st = 1; st < ST_COUNT; st++) if (st % n == k) for (int t = 1; t <= 6; t++) {  // every style with every piece: smooth path, lands cleanly, victim gone
-        forceStyle = st; newGame(Board::fromFen(CAPTURE_FEN[t])); for (auto& m : std::vector<Move>(G.legal)) if (san(G.b, m) == CAPTURE_SAN[t]) { doMove(m); break; }
+        forceStyle = st; if (t == 1) printf("%s\n", STYLES[st].name); newGame(Board::fromFen(CAPTURE_FEN[t])); for (auto& m : std::vector<Move>(G.legal)) if (san(G.b, m) == CAPTURE_SAN[t]) { doMove(m); break; }
         Vector3 prev = A.A; float jump = 0, low = 0; Pose o; bool shots = t == 5; int f = 0;
         while (A.on) {
             o = attackerPose(); jump = fmaxf(jump, Vector3Distance(o.p, prev)); low = fminf(low, o.p.y); prev = o.p; Vector3 e = A.B;
